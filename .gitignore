@@ -1,0 +1,28 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.kotlin/
+.DS_Store
+/build
+/app/build/
+/captures
+.externalNativeBuild
+.cxx
+
+# 验证用临时工具链（JDK / kotlinc / 下载的依赖），不提交
+/.tooling/
+/tools/verify/out/
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 本机调试截图与 UI dump；发布截图统一放 docs/screenshots/
+/screen*
+/ui.xml
+
+# 模型文件（体积大，放 app 私有目录或下载，不提交）
+/app/libs/*.aar
+*.onnx
+*.tar.bz2

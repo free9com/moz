@@ -1,0 +1,58 @@
+{
+  "fixture": "sample_dict.txt",
+  "dictionary": {
+    "重楼": "CHONGLOU",
+    "重楼阁": "CHONGLOUGE",
+    "李璘": "李林"
+  },
+  "paragraphs": [
+    {
+      "index": 0,
+      "text": "重楼阁前，李璘独自站着。风把他的衣角吹起，像一面小小的旗。",
+      "char_start": 0,
+      "char_end": 29
+    },
+    {
+      "index": 1,
+      "text": "重楼阁的灯火在雨里摇晃。李璘想起很多年前，也是这样的夜。",
+      "char_start": 31,
+      "char_end": 59
+    },
+    {
+      "index": 2,
+      "text": "“李璘。”有人在身后叫他。",
+      "char_start": 61,
+      "char_end": 74
+    }
+  ],
+  "pieces": [
+    {
+      "text": "CHONGLOUGE前，李林独自站着。风把他的衣角吹起，像一面小小的旗。CHONGLOUGE的灯火在雨里摇晃。李林想起很多年前，也是这样的夜。“李林。”有人在身后叫他。",
+      "paragraph_ids": [
+        "p0",
+        "p1",
+        "p2"
+      ]
+    }
+  ],
+  "durations": [
+    10.5
+  ],
+  "manifest": [
+    {
+      "paragraph_id": "p0",
+      "start": 0.0,
+      "duration": 3.5
+    },
+    {
+      "paragraph_id": "p1",
+      "start": 3.5,
+      "duration": 3.5
+    },
+    {
+      "paragraph_id": "p2",
+      "start": 7.0,
+      "duration": 3.5
+    }
+  ]
+}

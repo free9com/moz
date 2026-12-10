@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">mzxread</string>
+    <string name="playback_channel_name">朗读播放</string>
+    <string name="playback_channel_desc">听书时的前台播放通知</string>
+    <string name="playback_notification_title">正在朗读</string>
+</resources>

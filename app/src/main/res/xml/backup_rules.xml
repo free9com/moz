@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- 书籍正文与音频可重生成，不参与备份；仅备份数据库与设置 -->
+    <include domain="database" path="." />
+    <include domain="sharedpref" path="." />
+    <exclude domain="file" path="audio/" />
+    <exclude domain="file" path="models/" />
+</full-backup-content>

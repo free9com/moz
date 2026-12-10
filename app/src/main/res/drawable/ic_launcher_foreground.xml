@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 简单的渐层书页 + 声波图标，作为 launcher 前景。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFBF7F1"
+        android:pathData="M30,36 h20 a10,10 0 0 1 10,10 v30 a8,8 0 0 0 -8,-8 h-22 z" />
+    <path
+        android:fillColor="#FFE7DCCB"
+        android:pathData="M78,36 h-18 a10,10 0 0 0 -10,10 v30 a8,8 0 0 1 8,-8 h20 z" />
+    <path
+        android:fillColor="#FFFBF7F1"
+        android:pathData="M46,44 h-8 M46,52 h-8 M46,60 h-8"
+        android:strokeWidth="3"
+        android:strokeColor="#FFFBF7F1" />
+</vector>

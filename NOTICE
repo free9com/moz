@@ -1,0 +1,29 @@
+# NOTICE
+
+本仓库自身代码以 MIT License 授权，详见 `LICENSE`。
+
+以下第三方组件、运行时与模型**不因本仓库的 MIT 授权而改变其许可**；分发时请按各自许可文件履行义务。
+
+## 构建与运行依赖
+
+| 组件 | 许可 | 说明 |
+|---|---|---|
+| Android SDK / AndroidX（Compose、Room、Media3、Core、Lifecycle、Navigation、DataStore、DocumentFile 等） | Apache-2.0 | 以各 AndroidX 组件随附许可为准 |
+| Kotlin / Kotlin Coroutines | Apache-2.0 | 以官方发布包许可为准 |
+| Gson | Apache-2.0 | JSON 序列化 |
+| Apache Commons Compress 1.21 | Apache-2.0 | 模型归档解压 |
+| JUnit 4 / AndroidX Test / Espresso | EPL-1.0 / Apache-2.0 | 仅测试依赖 |
+
+## 可选端侧引擎与模型
+
+| 组件 | 许可 | 说明 |
+|---|---|---|
+| sherpa-onnx AAR | Apache-2.0（按所选 release 复核） | 不随仓库分发，需自行准备；`app/libs/*.aar` 已被忽略 |
+| Kokoro `kokoro-int8-multi-lang-v1_1` | Apache-2.0 | 模型需单独下载并核对许可 |
+| MeloTTS `vits-melo-tts-zh_en` | MIT（声音模型仍需单独核对） | 当前默认音色使用的模型 |
+| Piper1 `vits-piper-zh_CN-chaowen-medium` | **GPL-3.0** | `ModelCatalog.chaowen` preset 使用该模型；ADR-0006 的结论是「不用」。商业分发前请决定是否移除该 preset，并履行 GPL-3.0 的来源开放义务 |
+| ZipVoice distill int8 | 待定 | ADR-0006 的首选模型，代码尚未落地，分发前须逐个核对模型卡许可 |
+
+模型归档来自 sherpa-onnx 的 `tts-models` Release；下载时会直接访问 GitHub Release，仓库不附带模型文件。各模型的 `sha256` / `sizeBytes` 当前尚未补齐，正式分发前应完成校验值登记。
+
+如需完整许可文本，请查阅各依赖与模型随附的 LICENSE / NOTICE 文件，以及 `docs/adr/0006-on-device-tts-native-app.md` 中的许可结论表与来源链接。
