@@ -110,14 +110,21 @@ class ListenViewModel(
         }
     }
 
-    /** 从指定段落开始朗读（阅读页长按段落进入朗读面板）。 */
-    fun startAt(seq: Int) {
+    /** 从指定段落开始朗读；charOffset > 0 时从该段选中处起播。 */
+    fun startAt(seq: Int, charOffset: Int = 0) {
         started = true
         viewModelScope.launch {
             val chapter = _chapter.value ?: repo.chapter(bookId, chapterSeq) ?: return@launch
             val voiceId = _currentVoiceId.value
             val prefetchAhead = container.settingsRepository.current().prefetchAhead.coerceAtLeast(3)
-            container.player.start(bookId, chapter, voiceId, seq.coerceAtLeast(0), prefetchAhead)
+            container.player.start(
+                bookId,
+                chapter,
+                voiceId,
+                seq.coerceAtLeast(0),
+                prefetchAhead,
+                charOffset.coerceAtLeast(0),
+            )
         }
     }
 

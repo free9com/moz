@@ -4,7 +4,9 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Headset
@@ -41,12 +45,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,13 +62,24 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -76,9 +94,182 @@ import com.readaloud.app.ui.listen.ListenViewModel
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.roundToInt
 
 /** 当前朗读段落的底色，比页面背景明显更深。 */
 private val PlayingParagraphBackground = Color(0xFFC9B495)
+
+private data class SelectionMenu(
+    val onCopy: (() -> Unit)?,
+    val onSelectAll: (() -> Unit)?,
+)
+
+/** 用自定义工具栏替换系统选择菜单，以便加入“朗读”。 */
+private class ReaderSelectionToolbar(
+    private val onShow: (SelectionMenu) -> Unit,
+    private val onHide: () -> Unit,
+    private val onAction: () -> Unit,
+) : TextToolbar {
+    private var shown = false
+
+    override fun showMenu(
+        rect: Rect,
+        onCopyRequested: (() -> Unit)?,
+        onPasteRequested: (() -> Unit)?,
+        onCutRequested: (() -> Unit)?,
+        onSelectAllRequested: (() -> Unit)?,
+    ) {
+        shown = true
+        onShow(SelectionMenu(onCopyRequested, onSelectAllRequested))
+    }
+
+    override fun hide() {
+        // 即使菜单是点击“朗读/复制”后主动收起的，选择真正释放时也必须复位抑制标志，
+        // 否则下一次长按不会再弹出菜单。
+        shown = false
+        onHide()
+    }
+
+    /** 点了菜单项后先收起菜单，等选择真正释放时再由 hide() 复位。 */
+    fun hideAfterAction() {
+        shown = false
+        onAction()
+    }
+
+    override val status: TextToolbarStatus
+        get() = if (shown) TextToolbarStatus.Shown else TextToolbarStatus.Hidden
+}
+
+/**
+ * 正文默认不可选；用 SelectionContainer 包住 Text 才能长按选中。
+ * 每段单独提供 TextToolbar，这样菜单能带上“朗读”；起播位置取选择手势在正文内的字符偏移，
+ * 不依赖系统菜单坐标，避免坐标换算误差导致从头播放。
+ */
+@Composable
+internal fun SelectableParagraphText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    onReadAloud: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var selectionStart by remember { mutableIntStateOf(0) }
+    var menu by remember { mutableStateOf<SelectionMenu?>(null) }
+    var suppressMenu by remember { mutableStateOf(false) }
+    // 重建 SelectionContainer 才能清掉长按留下的选中高亮；每次关闭菜单时自增。
+    var selectionResetKey by remember { mutableIntStateOf(0) }
+    val toolbar = remember {
+        ReaderSelectionToolbar(
+            onShow = { if (!suppressMenu) menu = it },
+            onHide = {
+                suppressMenu = false
+                menu = null
+            },
+            onAction = {
+                suppressMenu = true
+                menu = null
+            },
+        )
+    }
+    CompositionLocalProvider(LocalTextToolbar provides toolbar) {
+        key(selectionResetKey) {
+            SelectionContainer(modifier = modifier) {
+                Text(
+                    text = text,
+                    style = style,
+                    color = color,
+                    onTextLayout = { textLayout = it },
+                    modifier = Modifier.pointerInput(text) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downOffset = textLayout?.getOffsetForPosition(down.position) ?: 0
+                            val up = waitForUpOrCancellation()
+                            val upOffset = up?.let { textLayout?.getOffsetForPosition(it.position) }
+                            selectionStart = minOf(downOffset, upOffset ?: downOffset)
+                                .coerceIn(0, text.length)
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    menu?.let { activeMenu ->
+        val startOffset = selectionStart
+        // 菜单横排贴在选中文字上方，不遮挡正文。
+        val gapPx = with(LocalDensity.current) { 8.dp.toPx().roundToInt() }
+        Popup(
+            alignment = Alignment.BottomStart,
+            offset = IntOffset(0, -gapPx),
+            properties = PopupProperties(focusable = true),
+            onDismissRequest = {
+                toolbar.hide()
+                // 点击弹框外部时一并清掉正文里的选中区域。
+                selectionResetKey++
+            },
+        ) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.primary,
+                shadowElevation = 2.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CompactMenuRow("朗读") {
+                        toolbar.hideAfterAction()
+                        onReadAloud(startOffset)
+                    }
+                    activeMenu.onCopy?.let { copy ->
+                        CompactMenuRow("复制") {
+                            toolbar.hideAfterAction()
+                            copy()
+                        }
+                    }
+                    activeMenu.onSelectAll?.let { selectAll ->
+                        CompactMenuRow("全选") {
+                            toolbar.hideAfterAction()
+                            selectAll()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 菜单项只有两三个字，用紧凑的 clickable Text 代替默认有 48dp 最低高度的菜单项。 */
+@Composable
+private fun CompactMenuRow(text: String, onClick: () -> Unit) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onPrimary,
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    )
+}
+
+/**
+ * 阅读页的点击翻页：不消费 down，避免抢走正文的长按选择手势；只在确认是短按时消费 up。
+ */
+internal fun Modifier.readerPageTap(onTap: (Offset, Int) -> Unit): Modifier =
+    pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                waitForUpOrCancellation()
+            }
+            if (up != null) {
+                up.consume()
+                onTap(up.position, size.height)
+            }
+        }
+    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -121,7 +312,8 @@ fun ReaderScreen(
     var showListenPanel by remember { mutableStateOf(false) }
     /** -1 表示续上上次落点；>=0 表示从该段开始朗读。 */
     var listenStartSeq by remember { mutableIntStateOf(-1) }
-    var longPressedParagraph by remember { mutableStateOf<Int?>(null) }
+    /** 从选中文字起播时，记录选中处在该段内的字符偏移。 */
+    var listenStartOffset by remember { mutableIntStateOf(0) }
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -147,8 +339,9 @@ fun ReaderScreen(
         }
     }
 
-    fun openListen(startSeq: Int) {
+    fun openListen(startSeq: Int, charOffset: Int = 0) {
         listenStartSeq = startSeq
+        listenStartOffset = charOffset.coerceAtLeast(0)
         showListenPanel = true
     }
 
@@ -156,6 +349,7 @@ fun ReaderScreen(
         listenVm.saveExitPoint()
         showListenPanel = false
         listenStartSeq = -1
+        listenStartOffset = 0
     }
 
     BackHandler(enabled = !showToc && !showBookmarks && !showTextSettings && !showOverflowMenu) {
@@ -168,11 +362,13 @@ fun ReaderScreen(
     }
 
     val listenChapter by listenVm.chapter.collectAsStateWithLifecycle()
-    LaunchedEffect(showListenPanel, listenChapter, listenStartSeq) {
+    LaunchedEffect(showListenPanel, listenChapter, listenStartSeq, listenStartOffset) {
         if (!showListenPanel || listenChapter == null) return@LaunchedEffect
         val seq = listenStartSeq
+        val offset = listenStartOffset
         listenStartSeq = -1
-        if (seq >= 0) listenVm.startAt(seq) else listenVm.ensureStarted()
+        listenStartOffset = 0
+        if (seq >= 0) listenVm.startAt(seq, offset) else listenVm.ensureStarted()
     }
 
     var restoredChapter by remember { mutableStateOf(-1) }
@@ -281,6 +477,31 @@ fun ReaderScreen(
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text("朗读当前段落") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Headset, contentDescription = null)
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    vm.savePosition(currentSeq)
+                                    vm.saveExitPoint(currentSeq)
+                                    openListen(currentSeq)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("复制当前段落") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = null)
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    clipboardManager.setText(
+                                        AnnotatedString(paragraphs.getOrNull(currentSeq)?.text.orEmpty()),
+                                    )
+                                    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text("书签列表") },
                                 leadingIcon = { Icon(Icons.Filled.Bookmarks, contentDescription = null) },
                                 onClick = {
@@ -320,24 +541,7 @@ fun ReaderScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onLongPress = { offset ->
-                            longPressedParagraph = listState.layoutInfo.visibleItemsInfo
-                                .firstOrNull { info ->
-                                    offset.y >= info.offset && offset.y < info.offset + info.size
-                                }?.index
-                        },
-                        onTap = { offset ->
-                            // 菜单展开时，先点是关闭菜单，不翻页。
-                            if (longPressedParagraph != null) {
-                                longPressedParagraph = null
-                            } else {
-                                handlePageTap(offset.y, size.height)
-                            }
-                        },
-                    )
-                }
+                .readerPageTap { offset, height -> handlePageTap(offset.y, height) }
         ) {
             LazyColumn(
                 state = listState,
@@ -355,43 +559,24 @@ fun ReaderScreen(
                             )
                         }
                     }
-                    Box {
-                        Text(
-                            text = paragraph.text,
-                            style = bodyStyle,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    color = if (index == playingSeq) PlayingParagraphBackground
-                                    else Color.Transparent,
-                                    shape = RoundedCornerShape(8.dp),
-                                )
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                        )
-                        DropdownMenu(
-                            expanded = longPressedParagraph == index,
-                            onDismissRequest = { longPressedParagraph = null },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("朗读") },
-                                onClick = {
-                                    longPressedParagraph = null
-                                    vm.savePosition(index)
-                                    vm.saveExitPoint(index)
-                                    openListen(index)
-                                },
+                    SelectableParagraphText(
+                        text = paragraph.text,
+                        style = bodyStyle,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        onReadAloud = { offset ->
+                            vm.savePosition(index)
+                            vm.saveExitPoint(index)
+                            openListen(index, offset)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                color = if (index == playingSeq) PlayingParagraphBackground
+                                else Color.Transparent,
+                                shape = RoundedCornerShape(8.dp),
                             )
-                            DropdownMenuItem(
-                                text = { Text("复制") },
-                                onClick = {
-                                    longPressedParagraph = null
-                                    clipboardManager.setText(AnnotatedString(paragraph.text))
-                                    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
-                                },
-                            )
-                        }
-                    }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
                     Spacer(Modifier.height(6.dp))
                 }
             }

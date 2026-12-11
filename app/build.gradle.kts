@@ -45,6 +45,10 @@ android {
         compose = true
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     sourceSets {
         getByName("main") {
             if (enableSherpa) {
@@ -57,6 +61,11 @@ android {
                 java.srcDir("src/sherpaAndroidTest/java")
             }
         }
+    }
+
+    // 内嵌模型归档已经是 bz2 压缩格式，跳过 aapt 二次压缩以避免大文件 OOM。
+    androidResources {
+        noCompress += "bz2"
     }
 
     packaging {
@@ -73,7 +82,8 @@ kotlin {
 }
 
 tasks.withType<Test>().configureEach {
-    maxHeapSize = "128m"
+    maxHeapSize = "512m"
+    systemProperty("robolectric.usePreinstrumentedJars", "false")
 }
 
 dependencies {
@@ -112,6 +122,10 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.gson)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.ui.test.junit4)
+    testImplementation(libs.androidx.ui.test.manifest)
+    testImplementation(libs.robolectric)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

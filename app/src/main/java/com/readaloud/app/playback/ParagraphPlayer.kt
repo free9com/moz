@@ -22,6 +22,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 
+/** 段内字符偏移换算成音频比例；整段 TTS 无句级时间戳，按字符位置近似定位。 */
+internal fun paragraphSeekFraction(charOffset: Int, textLength: Int): Float {
+    if (charOffset <= 0 || textLength <= 0) return 0f
+    return (charOffset.toFloat() / textLength).coerceIn(0f, 0.99f)
+}
+
 /**
  * 段落级播放器（D1 / D5 / D7）。
  *
@@ -55,6 +61,8 @@ class ParagraphPlayer(
     private var voiceId: String? = null
     private var pendingParagraphId: String? = null
     private var pendingVoiceId: String? = null
+    /** 从选中处起播时，记录目标段落 id 与音频 seek 比例；只作用于该段首次播放。 */
+    private var pendingSeek: Pair<String, Float>? = null
     private var prefetchAhead: Int = 3
     private var advancing = false
 
@@ -86,6 +94,7 @@ class ParagraphPlayer(
         voiceId: String,
         startSeq: Int,
         prefetchAhead: Int = 3,
+        startCharOffset: Int = 0,
     ) {
         scope.launch {
             this@ParagraphPlayer.bookId = bookId
@@ -123,7 +132,10 @@ class ParagraphPlayer(
                 )
                 return@launch
             }
-            playSeq(startSeq.coerceIn(0, paragraphs.lastIndex))
+            val targetSeq = startSeq.coerceIn(0, paragraphs.lastIndex)
+            val fraction = paragraphSeekFraction(startCharOffset, paragraphs[targetSeq].text.length)
+            pendingSeek = paragraphs[targetSeq].id to fraction
+            playSeq(targetSeq)
         }
     }
 
@@ -192,6 +204,7 @@ class ParagraphPlayer(
     private fun clearPending() {
         pendingParagraphId = null
         pendingVoiceId = null
+        pendingSeek = null
     }
 
     fun stop() {
@@ -258,9 +271,39 @@ class ParagraphPlayer(
         activeVoice = voice
         player.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))))
         player.prepare()
+        player.setPlaybackParameters(PlaybackParameters(_state.value.speed))
+
+        val seekFraction = pendingSeek?.takeIf { it.first == paragraphId && it.second > 0f }?.second
+        if (seekFraction == null) {
+            startPlayback()
+            return
+        }
+        pendingSeek = null
+        player.playWhenReady = false
+        fun applySeek() {
+            val duration = player.duration
+            if (duration > 0) player.seekTo((duration * seekFraction).toLong())
+            startPlayback()
+        }
+        val seekListener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    player.removeListener(this)
+                    applySeek()
+                }
+            }
+        }
+        player.addListener(seekListener)
+        // 缓存音频可能已就绪，此时不会再来 READY 回调，必须立即定位。
+        if (player.playbackState == Player.STATE_READY) {
+            player.removeListener(seekListener)
+            applySeek()
+        }
+    }
+
+    private fun startPlayback() {
         player.playWhenReady = true
         player.play()
-        player.setPlaybackParameters(PlaybackParameters(_state.value.speed))
         updateStatus(PlaybackStatus.PLAYING)
         PlaybackService.start(context)
     }

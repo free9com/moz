@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -41,6 +42,11 @@ data class ModelDownloadState(
  */
 class ModelManager(private val context: Context) {
 
+    companion object {
+        /** 防止 bootstrap 与引擎加载并发解压同一批模型。 */
+        private val INSTALL_LOCK = Any()
+    }
+
     val modelsDir: File
         get() = File(context.filesDir, "models").apply { mkdirs() }
 
@@ -54,7 +60,10 @@ class ModelManager(private val context: Context) {
 
     fun isDirectoryReady(dir: File, requiredFiles: List<String>): Boolean {
         if (!dir.isDirectory) return false
-        return requiredFiles.all { File(dir, it).isFile }
+        return requiredFiles.all {
+            val entry = File(dir, it)
+            entry.isFile || entry.isDirectory
+        }
     }
 
     fun isPackReady(pack: ModelPack): Boolean =
@@ -184,12 +193,42 @@ class ModelManager(private val context: Context) {
             }
     }.flowOn(Dispatchers.IO)
 
+    /**
+     * 首次启动时把 APK assets 内嵌的模型归档解压到 `modelsDir/<pack.id>/`。
+     * 已就绪的 pack 跳过；失败会清理残留目录，下次启动可重试。
+     */
+    fun installBundledModels(): List<String> = synchronized(INSTALL_LOCK) {
+        val installed = mutableListOf<String>()
+        val bundled = context.assets.list("models")?.toSet().orEmpty()
+        ModelCatalog.all.forEach { pack ->
+            // 只处理确实内嵌了归档的模型；未内嵌的（如 Kokoro）交给按需下载，
+            // 也不删除用户本地已有的目录。
+            if (pack.archive.fileName !in bundled) return@forEach
+            if (isPackReady(pack)) return@forEach
+            val assetPath = "models/${pack.archive.fileName}"
+            val dest = File(modelsDir, pack.id)
+            val ok = runCatching {
+                context.assets.open(assetPath).use { input ->
+                    dest.deleteRecursively()
+                    unpackArchive(input, dest)
+                }
+                isPackReady(pack)
+            }.getOrDefault(false)
+            if (ok) installed += pack.id else dest.deleteRecursively()
+        }
+        installed
+    }
+
     /** 解压 tar.bz2 到目标目录，拒绝 `../` 等越界路径。 */
     private fun unpackArchive(archive: File, dest: File) {
         require(archive.isFile) { "模型归档不存在：${archive.name}" }
+        archive.inputStream().buffered().use { unpackArchive(it, dest) }
+    }
+
+    private fun unpackArchive(input: InputStream, dest: File) {
         val root = dest.canonicalFile
         dest.mkdirs()
-        BZip2CompressorInputStream(archive.inputStream().buffered()).use { compressed ->
+        BZip2CompressorInputStream(input.buffered()).use { compressed ->
             TarArchiveInputStream(compressed).use { tar ->
                 while (true) {
                     val entry = tar.nextTarEntry ?: break

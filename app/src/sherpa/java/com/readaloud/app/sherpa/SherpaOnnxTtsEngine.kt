@@ -8,6 +8,7 @@ import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import com.readaloud.app.data.model.VoiceMode
 import com.readaloud.app.tts.ModelCatalog
 import com.readaloud.app.tts.ModelKind
+import com.readaloud.app.tts.ModelManager
 import com.readaloud.app.tts.TtsAudio
 import com.readaloud.app.tts.TtsEngine
 import com.readaloud.app.tts.TtsVoiceRef
@@ -30,9 +31,11 @@ import kotlin.math.min
  * 说话人只切换 sid，不重建引擎。模型不进 APK，解压到 `filesDir/models/<modelId>/`。
  */
 class SherpaOnnxTtsEngine(
-    @Suppress("UNUSED_PARAMETER") context: android.content.Context,
+    context: android.content.Context,
     modelsDir: File,
 ) : TtsEngine {
+
+    private val appContext = context.applicationContext
 
     private val modelsDir: File = modelsDir
     private val lock = Mutex()
@@ -83,7 +86,12 @@ class SherpaOnnxTtsEngine(
     }
 
     private fun createEngine(id: String): OfflineTts {
-        val dir = File(modelsDir, id)
+        var dir = File(modelsDir, id)
+        if (!dir.isDirectory) {
+            // bootstrap 尚未完成时按需解压内嵌模型（installBundledModels 内部有锁，可安全重复调用）。
+            ModelManager(appContext).installBundledModels()
+            dir = File(modelsDir, id)
+        }
         require(dir.isDirectory) { "模型目录不存在：${dir.absolutePath}" }
         val pack = ModelCatalog.byId(id)
         // 不设置 lang：Kokoro v1.1 的 espeak 语音来自模型元数据；传短码（如 "z"）会导致 native SIGABRT。

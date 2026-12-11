@@ -44,4 +44,12 @@ class PlaybackPrefetchTest {
             PlaybackPrefetch.nextParagraphs(paragraphs, fromSeq = 0, ahead = 1),
         )
     }
+
+    @Test
+    fun `character offset maps to bounded seek fraction`() {
+        assertEquals(0f, paragraphSeekFraction(0, 100), 0f)
+        assertEquals(0.25f, paragraphSeekFraction(25, 100), 0f)
+        assertEquals(0.99f, paragraphSeekFraction(100, 100), 0f)
+        assertEquals(0f, paragraphSeekFraction(5, 0), 0f)
+    }
 }

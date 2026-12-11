@@ -79,6 +79,10 @@ class AppContainer(context: Context) {
 
     fun bootstrap() {
         applicationScope.launch {
+            // 内嵌离线包：首次启动把 assets 中的模型归档解压到私有目录（耗时 IO）。
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                modelManager.installBundledModels()
+            }
             voiceRepository.ensureDefaults()
             // 清理已移除音色遗留的音频文件（迁移只删了索引，文件仍需 sweep）。
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
