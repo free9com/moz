@@ -1,7 +1,6 @@
 package com.readaloud.app.ui.listen
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -36,20 +35,17 @@ fun ListenPanel(vm: ListenViewModel) {
     val currentVoiceId by vm.currentVoiceId.collectAsStateWithLifecycle()
 
     Surface(shadowElevation = 10.dp) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 VoiceSelector(voices, currentVoiceId, vm::cycleVoice)
-                SpeedSelector(state.speed, vm::setSpeed)
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            // 中间三个播放按钮保持原来的顺序与大小，两侧等宽让它们始终居中。
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = vm::previous,
                     enabled = state.status != PlaybackStatus.IDLE,
@@ -66,6 +62,9 @@ fun ListenPanel(vm: ListenViewModel) {
                 IconButton(onClick = vm::next) {
                     Icon(Icons.Filled.SkipNext, contentDescription = "下一段")
                 }
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                SpeedSelector(state.speed, vm::setSpeed)
             }
         }
     }

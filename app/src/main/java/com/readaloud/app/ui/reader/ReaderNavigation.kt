@@ -2,9 +2,40 @@ package com.readaloud.app.ui.reader
 
 import com.readaloud.app.data.db.ChapterMeta
 import com.readaloud.app.data.db.PositionEntity
+import com.readaloud.app.playback.PlaybackStatus
+import com.readaloud.app.playback.PlaybackUiState
 
 /** 阅读页目录选章与翻页的纯计算逻辑。 */
 object ReaderNavigation {
+
+    /** 屏幕三等分后某个点击位置对应的动作。 */
+    enum class TapZone { PREVIOUS_PAGE, MENU, NEXT_PAGE }
+
+    /** 上 1/3 向前翻页、中 1/3 唤出菜单、下 1/3 向后翻页。 */
+    fun tapZone(y: Float, height: Int): TapZone {
+        if (height <= 0) return TapZone.MENU
+        return when {
+            y < height / 3f -> TapZone.PREVIOUS_PAGE
+            y < height * 2f / 3f -> TapZone.MENU
+            else -> TapZone.NEXT_PAGE
+        }
+    }
+
+    /** 当前朗读落点；没有有效朗读会话时返回 null。 */
+    data class PlaybackTarget(val chapterSeq: Int, val paragraphSeq: Int)
+
+    /** 只跟随本书的有效会话，IDLE/ERROR 不代表正在朗读。 */
+    fun activePlaybackTarget(state: PlaybackUiState, bookId: String): PlaybackTarget? =
+        if (state.bookId == bookId &&
+            state.chapterSeq >= 0 &&
+            state.currentParagraphSeq >= 0 &&
+            state.status != PlaybackStatus.IDLE &&
+            state.status != PlaybackStatus.ERROR
+        ) {
+            PlaybackTarget(state.chapterSeq, state.currentParagraphSeq)
+        } else {
+            null
+        }
 
     /** [chapterDelta] != 0 表示跨章；[paragraphSeq] < 0 表示上一章末尾。 */
     data class Target(

@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
@@ -152,6 +154,41 @@ class ReaderTextSelectionTest {
         compose.waitForIdle()
 
         assertEquals("短按正文仍应翻页", 1, pageTaps)
+    }
+
+    @Test
+    fun selectionMenu_offsetIsAboveSelectedText() {
+        val offset = selectionMenuOffset(
+            selection = Rect(left = 40f, top = 300f, right = 260f, bottom = 330f),
+            windowSize = IntSize(400, 800),
+            popupSize = IntSize(180, 60),
+            gapPx = 8,
+        )
+
+        assertEquals("菜单左端与选区对齐", 40, offset.x)
+        assertEquals("菜单底边距选区顶部 8px", 300 - 8 - 60, offset.y)
+    }
+
+    @Test
+    fun selectionMenu_offsetStaysInsideWindow() {
+        val offset = selectionMenuOffset(
+            selection = Rect(left = 0f, top = 10f, right = 100f, bottom = 40f),
+            windowSize = IntSize(400, 800),
+            popupSize = IntSize(180, 60),
+            gapPx = 8,
+        )
+
+        assertEquals(0, offset.x)
+        assertEquals("上方放不下时退到选区下方", 48, offset.y)
+
+        val bottom = selectionMenuOffset(
+            selection = Rect(left = 390f, top = 760f, right = 400f, bottom = 790f),
+            windowSize = IntSize(400, 800),
+            popupSize = IntSize(180, 60),
+            gapPx = 8,
+        )
+        assertEquals("不超出窗口右边界", 220, bottom.x)
+        assertEquals("仍在选区上方且不越界", 760 - 8 - 60, bottom.y)
     }
 
     private companion object {

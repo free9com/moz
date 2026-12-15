@@ -2,7 +2,10 @@ package com.readaloud.app.ui.reader
 
 import com.readaloud.app.data.db.ChapterMeta
 import com.readaloud.app.data.db.PositionEntity
+import com.readaloud.app.playback.PlaybackStatus
+import com.readaloud.app.playback.PlaybackUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ReaderNavigationTest {
@@ -94,5 +97,60 @@ class ReaderNavigationTest {
         val chapters = (0 until 3).map { chapter(it) }
         assertEquals(0, ReaderNavigation.tocAnchorIndex(chapters, currentSeq = 9))
         assertEquals(0, ReaderNavigation.tocAnchorIndex(emptyList(), currentSeq = 2))
+    }
+
+    @Test
+    fun `screen is split into three equal tap zones`() {
+        assertEquals(
+            ReaderNavigation.TapZone.PREVIOUS_PAGE,
+            ReaderNavigation.tapZone(y = 99f, height = 300),
+        )
+        assertEquals(
+            ReaderNavigation.TapZone.MENU,
+            ReaderNavigation.tapZone(y = 100f, height = 300),
+        )
+        assertEquals(
+            ReaderNavigation.TapZone.MENU,
+            ReaderNavigation.tapZone(y = 199f, height = 300),
+        )
+        assertEquals(
+            ReaderNavigation.TapZone.NEXT_PAGE,
+            ReaderNavigation.tapZone(y = 200f, height = 300),
+        )
+        assertEquals(ReaderNavigation.TapZone.MENU, ReaderNavigation.tapZone(0f, 0))
+    }
+
+    @Test
+    fun `active playback target follows only live reading of this book`() {
+        val state = PlaybackUiState(
+            status = PlaybackStatus.PLAYING,
+            bookId = "book",
+            chapterId = "chapter-2",
+            chapterSeq = 2,
+            currentParagraphSeq = 7,
+        )
+        assertEquals(
+            ReaderNavigation.PlaybackTarget(chapterSeq = 2, paragraphSeq = 7),
+            ReaderNavigation.activePlaybackTarget(state, bookId = "book"),
+        )
+        assertNull(ReaderNavigation.activePlaybackTarget(state, bookId = "other"))
+        assertNull(
+            ReaderNavigation.activePlaybackTarget(
+                state.copy(status = PlaybackStatus.IDLE),
+                bookId = "book",
+            ),
+        )
+        assertNull(
+            ReaderNavigation.activePlaybackTarget(
+                state.copy(status = PlaybackStatus.ERROR),
+                bookId = "book",
+            ),
+        )
+        assertNull(
+            ReaderNavigation.activePlaybackTarget(
+                state.copy(currentParagraphSeq = -1),
+                bookId = "book",
+            ),
+        )
     }
 }

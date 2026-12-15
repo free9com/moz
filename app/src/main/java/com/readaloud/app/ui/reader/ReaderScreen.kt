@@ -51,6 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -77,17 +78,24 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.readaloud.app.AppContainer
 import com.readaloud.app.data.db.ChapterMeta
-import com.readaloud.app.playback.PlaybackStatus
 import com.readaloud.app.settings.AppSettings
 import com.readaloud.app.ui.listen.ListenPanel
 import com.readaloud.app.ui.listen.ListenViewModel
@@ -101,9 +109,29 @@ import kotlin.math.roundToInt
 private val PlayingParagraphBackground = Color(0xFFC9B495)
 
 private data class SelectionMenu(
+    val rect: Rect,
     val onCopy: (() -> Unit)?,
     val onSelectAll: (() -> Unit)?,
 )
+
+/**
+ * 把选择菜单放在选中文字上方：横向与选区左端对齐，纵向留出 gap。
+ * 上方空间不足（选区贴着屏幕顶）时退到选区下方，并始终限制在窗口内。
+ * 抽成纯函数便于单测，不依赖 Compose 布局。
+ */
+internal fun selectionMenuOffset(
+    selection: Rect,
+    windowSize: IntSize,
+    popupSize: IntSize,
+    gapPx: Int,
+): IntOffset {
+    val maxX = (windowSize.width - popupSize.width).coerceAtLeast(0)
+    val maxY = (windowSize.height - popupSize.height).coerceAtLeast(0)
+    val x = selection.left.roundToInt().coerceIn(0, maxX)
+    val above = selection.top.roundToInt() - gapPx - popupSize.height
+    val y = if (above >= 0) above else selection.bottom.roundToInt() + gapPx
+    return IntOffset(x, y.coerceIn(0, maxY))
+}
 
 /** 用自定义工具栏替换系统选择菜单，以便加入“朗读”。 */
 private class ReaderSelectionToolbar(
@@ -121,7 +149,7 @@ private class ReaderSelectionToolbar(
         onSelectAllRequested: (() -> Unit)?,
     ) {
         shown = true
-        onShow(SelectionMenu(onCopyRequested, onSelectAllRequested))
+        onShow(SelectionMenu(rect, onCopyRequested, onSelectAllRequested))
     }
 
     override fun hide() {
@@ -200,9 +228,23 @@ internal fun SelectableParagraphText(
         val startOffset = selectionStart
         // 菜单横排贴在选中文字上方，不遮挡正文。
         val gapPx = with(LocalDensity.current) { 8.dp.toPx().roundToInt() }
+        val positionProvider = remember(activeMenu.rect, gapPx) {
+            object : PopupPositionProvider {
+                override fun calculatePosition(
+                    anchorBounds: IntRect,
+                    windowSize: IntSize,
+                    layoutDirection: LayoutDirection,
+                    popupContentSize: IntSize,
+                ): IntOffset = selectionMenuOffset(
+                    selection = activeMenu.rect,
+                    windowSize = windowSize,
+                    popupSize = popupContentSize,
+                    gapPx = gapPx,
+                )
+            }
+        }
         Popup(
-            alignment = Alignment.BottomStart,
-            offset = IntOffset(0, -gapPx),
+            popupPositionProvider = positionProvider,
             properties = PopupProperties(focusable = true),
             onDismissRequest = {
                 toolbar.hide()
@@ -309,6 +351,8 @@ fun ReaderScreen(
     var showBookmarks by remember { mutableStateOf(false) }
     var showTextSettings by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    /** 正文默认全屏；点屏幕中段才唤出顶部菜单栏与底部朗读栏。 */
+    var chromeVisible by remember { mutableStateOf(false) }
     var showListenPanel by remember { mutableStateOf(false) }
     /** -1 表示续上上次落点；>=0 表示从该段开始朗读。 */
     var listenStartSeq by remember { mutableIntStateOf(-1) }
@@ -324,18 +368,46 @@ fun ReaderScreen(
     val bookmarked = bookmarks.any { it.chapterSeq == chapterSeq && it.paragraphSeq == currentSeq }
 
     val playState by listenVm.playerState.collectAsStateWithLifecycle()
-    val playingSeq = if (showListenPanel &&
-        playState.bookId == bookId &&
-        playState.chapterSeq == chapterSeq &&
-        playState.chapterId != null &&
-        playState.status != PlaybackStatus.IDLE
-    ) playState.currentParagraphSeq else -1
+    // 高亮/跟随只看播放器真实落点，与朗读栏是否唤出无关。
+    val playbackTarget = ReaderNavigation.activePlaybackTarget(playState, bookId)
+    val playingSeq = if (playbackTarget?.chapterSeq == chapterSeq) {
+        playbackTarget.paragraphSeq
+    } else {
+        -1
+    }
 
     LaunchedEffect(playingSeq) {
         if (playingSeq < 0 || paragraphs.isEmpty()) return@LaunchedEffect
         val target = playingSeq.coerceIn(0, paragraphs.lastIndex)
         if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
             listState.animateScrollToItem(target)
+        }
+    }
+
+    // 关屏朗读时 collectAsStateWithLifecycle 会停更；亮屏后直接从 StateFlow 取最新落点，
+    // 确保显示的是当前正在朗读的页面，而不是进页时恢复的旧位置。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentChapterSeq by rememberUpdatedState(chapterSeq)
+    val currentOnSelectChapter by rememberUpdatedState(onSelectChapter)
+    var resumeTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = object : LifecycleEventObserver {
+            override fun onStateChanged(source: LifecycleOwner, event: Lifecycle.Event) {
+                if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(resumeTick) {
+        if (resumeTick == 0) return@LaunchedEffect
+        val target = ReaderNavigation.activePlaybackTarget(listenVm.playerState.value, bookId)
+            ?: return@LaunchedEffect
+        if (target.chapterSeq != currentChapterSeq) {
+            vm.savePositionAt(target.chapterSeq, target.paragraphSeq)
+            currentOnSelectChapter(target.chapterSeq)
+        } else if (paragraphs.isNotEmpty()) {
+            listState.scrollToItem(target.paragraphSeq.coerceIn(0, paragraphs.lastIndex))
         }
     }
 
@@ -374,7 +446,11 @@ fun ReaderScreen(
     var restoredChapter by remember { mutableStateOf(-1) }
     LaunchedEffect(chapterSeq, paragraphs.size) {
         if (paragraphs.isEmpty() || restoredChapter == chapterSeq) return@LaunchedEffect
-        val saved = vm.initialParagraphSeq()
+        // 若本章正在朗读，先落在正在读的段落，而不是旧存档点。
+        val live = ReaderNavigation.activePlaybackTarget(listenVm.playerState.value, bookId)
+            ?.takeIf { it.chapterSeq == chapterSeq }
+            ?.paragraphSeq
+        val saved = live ?: vm.initialParagraphSeq()
         listState.scrollToItem(ReaderNavigation.resolveParagraphSeq(saved, paragraphs.size))
         restoredChapter = chapterSeq
     }
@@ -418,12 +494,16 @@ fun ReaderScreen(
     }
 
     val handlePageTap by rememberUpdatedState { y: Float, height: Int ->
-        if (y < height / 2f) movePage(previous = true) else movePage(previous = false)
+        when (ReaderNavigation.tapZone(y, height)) {
+            ReaderNavigation.TapZone.PREVIOUS_PAGE -> movePage(previous = true)
+            ReaderNavigation.TapZone.MENU -> chromeVisible = !chromeVisible
+            ReaderNavigation.TapZone.NEXT_PAGE -> movePage(previous = false)
+        }
     }
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (chromeVisible) TopAppBar(
                 title = {
                     Text(
                         chapter?.title ?: "阅读",
@@ -532,7 +612,8 @@ fun ReaderScreen(
             )
         },
         bottomBar = {
-            if (showListenPanel) {
+            // 中段唤出菜单时同时显示底部朗读栏；朗读开始后也保持可见，方便控制。
+            if (chromeVisible) {
                 ListenPanel(vm = listenVm)
             }
         },
@@ -546,7 +627,8 @@ fun ReaderScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                // 页边距比原来的 16.dp 减半。
+                contentPadding = PaddingValues(8.dp),
             ) {
                 itemsIndexed(paragraphs, key = { _, p -> p.id }) { index, paragraph ->
                     // 章标题紧跟第一段正文，不单独占一屏。
@@ -575,7 +657,7 @@ fun ReaderScreen(
                                 else Color.Transparent,
                                 shape = RoundedCornerShape(8.dp),
                             )
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 5.dp, vertical = 4.dp),
                     )
                     Spacer(Modifier.height(6.dp))
                 }
