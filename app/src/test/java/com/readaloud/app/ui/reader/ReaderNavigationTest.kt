@@ -64,6 +64,25 @@ class ReaderNavigationTest {
     }
 
     @Test
+    fun `clipped paragraph stays as next page target so it fully displays`() {
+        val target = ReaderNavigation.nextPage(visibleLastIndex = 4, paragraphCount = 10, lastClipped = true)
+        assertEquals(0, target.chapterDelta)
+        assertEquals(4, target.paragraphSeq)
+    }
+
+    @Test
+    fun `clipped last paragraph does not cross chapter early`() {
+        val target = ReaderNavigation.nextPage(visibleLastIndex = 9, paragraphCount = 10, lastClipped = true)
+        assertEquals(0, target.chapterDelta)
+        assertEquals(9, target.paragraphSeq)
+
+        // 完整显示后再翻页才进入下一章，章节之间不丢字。
+        val afterReveal = ReaderNavigation.nextPage(visibleLastIndex = 9, paragraphCount = 10)
+        assertEquals(1, afterReveal.chapterDelta)
+        assertEquals(0, afterReveal.paragraphSeq)
+    }
+
+    @Test
     fun `previous page moves before the first visible paragraph`() {
         val target = ReaderNavigation.previousPage(visibleFirstIndex = 5, paragraphCount = 10)
         assertEquals(0, target.chapterDelta)
@@ -152,5 +171,18 @@ class ReaderNavigationTest {
                 bookId = "book",
             ),
         )
+    }
+
+    @Test
+    fun `paused playback is not followed back into the reading page`() {
+        // 用户暂停后改为阅读：播放器仍停在朗读段落，但不应再把阅读页拽回该段落/章节。
+        val paused = PlaybackUiState(
+            status = PlaybackStatus.PAUSED,
+            bookId = "book",
+            chapterId = "chapter-2",
+            chapterSeq = 2,
+            currentParagraphSeq = 6,
+        )
+        assertNull(ReaderNavigation.activePlaybackTarget(paused, bookId = "book"))
     }
 }

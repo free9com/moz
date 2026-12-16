@@ -114,7 +114,10 @@ class ListenViewModel(
     fun startAt(seq: Int, charOffset: Int = 0) {
         started = true
         viewModelScope.launch {
-            val chapter = _chapter.value ?: repo.chapter(bookId, chapterSeq) ?: return@launch
+            // seq 是阅读页当前章（构造参数 chapterSeq）的段落下标，章节必须与之匹配。
+            // 不能用 _chapter.value：它跟随播放器的章节，暂停在旧章、用户翻到新章阅读后
+            // 长按朗读时会拿「旧章 + 新章的段落下标」起播，表现为仍从原处朗读。
+            val chapter = repo.chapter(bookId, chapterSeq) ?: _chapter.value ?: return@launch
             val voiceId = _currentVoiceId.value
             val prefetchAhead = container.settingsRepository.current().prefetchAhead.coerceAtLeast(3)
             container.player.start(

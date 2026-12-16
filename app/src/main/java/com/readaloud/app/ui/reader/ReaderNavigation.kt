@@ -24,13 +24,17 @@ object ReaderNavigation {
     /** 当前朗读落点；没有有效朗读会话时返回 null。 */
     data class PlaybackTarget(val chapterSeq: Int, val paragraphSeq: Int)
 
-    /** 只跟随本书的有效会话，IDLE/ERROR 不代表正在朗读。 */
+    /**
+     * 只跟随本书正在朗读的会话：IDLE/ERROR 没有会话；PAUSED 表示用户已暂停改阅读，
+     * 再把它当作落点，翻章后就会从 ON_RESUME 把阅读页拽回原来的朗读章节/段落。
+     */
     fun activePlaybackTarget(state: PlaybackUiState, bookId: String): PlaybackTarget? =
         if (state.bookId == bookId &&
             state.chapterSeq >= 0 &&
             state.currentParagraphSeq >= 0 &&
             state.status != PlaybackStatus.IDLE &&
-            state.status != PlaybackStatus.ERROR
+            state.status != PlaybackStatus.ERROR &&
+            state.status != PlaybackStatus.PAUSED
         ) {
             PlaybackTarget(state.chapterSeq, state.currentParagraphSeq)
         } else {
@@ -50,13 +54,20 @@ object ReaderNavigation {
     /** 章节进度落点：-1 表示上一章末尾；没读过则从第一段开始。 */
     fun paragraphSeqForChapter(savedParagraphSeq: Int?): Int = savedParagraphSeq ?: 0
 
-    /** 可视区最后一个段落的下标，计算下一页目标。 */
-    fun nextPage(visibleLastIndex: Int, paragraphCount: Int): Target {
+    /**
+     * 可视区最后一个段落的下标，计算下一页目标。
+     * [lastClipped] 表示该段底部超出可视区、文字没显示全：此时落在原段落，
+     * 翻页后让它完整显示在页首，不跳过任何文字。
+     */
+    fun nextPage(visibleLastIndex: Int, paragraphCount: Int, lastClipped: Boolean = false): Target {
         if (paragraphCount <= 0) return Target(chapterDelta = 1, paragraphSeq = 0)
-        return if (visibleLastIndex >= paragraphCount - 1) {
+        val lastIndex = visibleLastIndex.coerceIn(0, paragraphCount - 1)
+        // 未显示完的段落先在下一页完整显示；即使它在章末，也不能带着半截文字提前跨章。
+        if (lastClipped) return Target(chapterDelta = 0, paragraphSeq = lastIndex)
+        return if (lastIndex >= paragraphCount - 1) {
             Target(chapterDelta = 1, paragraphSeq = 0)
         } else {
-            Target(chapterDelta = 0, paragraphSeq = visibleLastIndex + 1)
+            Target(chapterDelta = 0, paragraphSeq = lastIndex + 1)
         }
     }
 

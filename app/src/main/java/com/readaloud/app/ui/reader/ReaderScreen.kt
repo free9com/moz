@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -466,7 +467,13 @@ fun ReaderScreen(
     }
 
     fun movePage(previous: Boolean) {
-        val visibleItems = listState.layoutInfo.visibleItemsInfo
+        val layoutInfo = listState.layoutInfo
+        val visibleItems = layoutInfo.visibleItemsInfo
+        val lastVisible = visibleItems.lastOrNull()
+        // 段尾超过可视区底部即「文字没显示全」，翻页后要先把它完整显示出来。
+        val lastClipped = lastVisible?.let {
+            it.offset + it.size > layoutInfo.viewportEndOffset
+        } ?: false
         val target = if (previous) {
             ReaderNavigation.previousPage(
                 visibleFirstIndex = visibleItems.firstOrNull()?.index ?: 0,
@@ -474,8 +481,9 @@ fun ReaderScreen(
             )
         } else {
             ReaderNavigation.nextPage(
-                visibleLastIndex = visibleItems.lastOrNull()?.index ?: 0,
+                visibleLastIndex = lastVisible?.index ?: 0,
                 paragraphCount = paragraphs.size,
+                lastClipped = lastClipped,
             )
         }
 
@@ -490,7 +498,18 @@ fun ReaderScreen(
 
         val resolved = ReaderNavigation.resolveParagraphSeq(target.paragraphSeq, paragraphs.size)
         vm.savePosition(resolved)
-        coroutineScope.launch { listState.animateScrollToItem(resolved) }
+        val viewportHeight = layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset
+        // 单段比整屏还长时对齐段首会反复停在同一段，改为按整屏像素推进，保证章节持续往下读。
+        val scrollByScreen = lastVisible?.let { last ->
+            !previous && lastClipped && resolved == last.index && last.size > viewportHeight
+        } ?: false
+        coroutineScope.launch {
+            if (scrollByScreen) {
+                listState.animateScrollBy(viewportHeight.toFloat())
+            } else {
+                listState.animateScrollToItem(resolved)
+            }
+        }
     }
 
     val handlePageTap by rememberUpdatedState { y: Float, height: Int ->

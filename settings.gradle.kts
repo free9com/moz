@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "mzxread"
+rootProject.name = "XRead"
 include(":app")
