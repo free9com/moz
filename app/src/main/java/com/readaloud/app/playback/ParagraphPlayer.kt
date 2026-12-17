@@ -1,7 +1,12 @@
 package com.readaloud.app.playback
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -82,10 +87,28 @@ class ParagraphPlayer(
         }
     }
 
+    /**
+     * 蓝牙耳机关机/断开后音频将切回手机扬声器，系统发出此广播。
+     * 正在朗读时自动暂停，避免从扬声器外放；暂停态或其他状态不受影响。
+     */
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (_state.value.status != PlaybackStatus.PLAYING) return
+            player.pause()
+            updateStatus(PlaybackStatus.PAUSED)
+        }
+    }
+
     init {
         player.addListener(listener)
         player.setPlaybackParameters(PlaybackParameters(initialSpeed))
         scope.launch { scheduler.events.collect { onSynthEvent(it) } }
+        val noisyFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(becomingNoisyReceiver, noisyFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            context.registerReceiver(becomingNoisyReceiver, noisyFilter)
+        }
     }
 
     fun start(
@@ -216,6 +239,7 @@ class ParagraphPlayer(
     }
 
     fun release() {
+        runCatching { context.unregisterReceiver(becomingNoisyReceiver) }
         player.removeListener(listener)
         player.release()
         burnActive()
