@@ -14,13 +14,13 @@ import com.readaloud.app.data.repo.VoiceRepository
 import com.readaloud.app.playback.ParagraphPlayer
 import com.readaloud.app.scheduler.SynthesisScheduler
 import com.readaloud.app.settings.SettingsRepository
-import com.readaloud.app.tts.ModelManager
 import com.readaloud.app.tts.TtsEngine
 import com.readaloud.app.tts.TtsEngineFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -47,9 +47,7 @@ class AppContainer(context: Context) {
     val voiceRepository = VoiceRepository(database)
     val audioCacheRepository = AudioCacheRepository(database)
     val settingsRepository = SettingsRepository(appContext)
-    val modelManager = ModelManager(appContext)
-
-    val ttsEngine: TtsEngine = TtsEngineFactory.create(appContext, modelManager.modelsDir)
+    val ttsEngine: TtsEngine = TtsEngineFactory.create(appContext)
 
     val audioDir: File = File(appContext.filesDir, "audio")
 
@@ -79,16 +77,25 @@ class AppContainer(context: Context) {
 
     fun bootstrap() {
         applicationScope.launch {
-            // 内嵌离线包：首次启动把 assets 中的模型归档解压到私有目录（耗时 IO）。
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                modelManager.installBundledModels()
-            }
             voiceRepository.ensureDefaults()
-            // 清理已移除音色遗留的音频文件（迁移只删了索引，文件仍需 sweep）。
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            settingsRepository.migrateLegacyDefaultVoice()
+            // 清理旧离线音色遗留的音频文件（索引迁移只删库，文件仍需 sweep）。
+            withContext(Dispatchers.IO) {
                 audioDir.listFiles { file ->
-                    file.name.endsWith("_preset-default.wav") ||
-                        file.name.endsWith("_preset-kokoro-female.wav")
+                    listOf(
+                        "_preset-default.wav",
+                        "_preset-kokoro-female.wav",
+                        "_preset-melo-female.wav",
+                        "_preset-chaowen.wav",
+                        "_preset-chaowen-medium.wav",
+                        "_preset-kokoro-f1.wav",
+                        "_preset-kokoro-f2.wav",
+                        "_preset-kokoro-f3.wav",
+                        "_preset-kokoro-m1.wav",
+                        "_preset-kokoro-m2.wav",
+                        "_preset-kokoro-xiaobei.wav",
+                        "_preset-kokoro-yunxi.wav",
+                    ).any { file.name.endsWith(it) }
                 }?.forEach { runCatching { it.delete() } }
             }
         }

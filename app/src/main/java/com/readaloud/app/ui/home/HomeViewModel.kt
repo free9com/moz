@@ -6,11 +6,13 @@ import com.readaloud.app.AppContainer
 import com.readaloud.app.data.db.BookEntity
 import com.readaloud.app.data.db.ChapterMeta
 import com.readaloud.app.data.db.BookmarkEntity
+import com.readaloud.app.playback.PlaybackStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -22,6 +24,16 @@ data class BookmarkUi(
     val bookTitle: String,
     val chapterTitle: String,
     val excerpt: String,
+)
+
+/** 书架顶部展示的当前朗读内容，TXT / EPUB 都由播放器真实落点驱动。 */
+data class NowPlayingUi(
+    val bookId: String,
+    val chapterSeq: Int,
+    val paragraphSeq: Int,
+    val chapterTitle: String,
+    val text: String,
+    val playing: Boolean,
 )
 
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
@@ -52,6 +64,28 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** 亮屏时在书架显示正在朗读的段落，点击可跳回该段落。 */
+    val nowPlaying: StateFlow<NowPlayingUi?> = container.player.state
+        .map { state ->
+            val bookId = state.bookId ?: return@map null
+            val chapterId = state.chapterId ?: return@map null
+            val paragraphId = state.currentParagraphId ?: return@map null
+            if (state.status == PlaybackStatus.IDLE || state.status == PlaybackStatus.ERROR) {
+                return@map null
+            }
+            val chapter = container.libraryRepository.chapterById(chapterId)
+            val paragraph = container.libraryRepository.paragraph(paragraphId)
+            NowPlayingUi(
+                bookId = bookId,
+                chapterSeq = state.chapterSeq,
+                paragraphSeq = state.currentParagraphSeq.coerceAtLeast(0),
+                chapterTitle = chapter?.title ?: "第 ${state.chapterSeq + 1} 章",
+                text = paragraph?.text.orEmpty(),
+                playing = state.status == PlaybackStatus.PLAYING,
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _importing = MutableStateFlow(false)
     val importing: StateFlow<Boolean> = _importing.asStateFlow()
@@ -93,6 +127,8 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         container.positionRepository.save(readerId, bookId, chapterSeq, paragraphSeq)
         container.chapterProgressRepository.save(readerId, bookId, chapterSeq, paragraphSeq)
     }
+
+    fun togglePlayback() = container.player.togglePlayPause()
 
     fun removeBookmark(id: String) {
         viewModelScope.launch { container.bookmarkRepository.remove(id) }

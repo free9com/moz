@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -27,6 +28,8 @@ data class AppSettings(
     val fontSizeSp: Float = 20f,
     /** 正文默认行距，比原先 30sp 更窄。 */
     val lineHeightSp: Float = 28f,
+    /** 当前选中的朗读音色；跨页面保持一致，避免界面与播放音色不一致。 */
+    val selectedVoiceId: String = "preset-system-female",
 )
 
 class SettingsRepository(private val context: Context) {
@@ -37,6 +40,7 @@ class SettingsRepository(private val context: Context) {
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         val FONT_SIZE_SP = floatPreferencesKey("font_size_sp")
         val LINE_HEIGHT_SP = floatPreferencesKey("line_height_sp")
+        val SELECTED_VOICE_ID = stringPreferencesKey("selected_voice_id")
     }
 
     val settings: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -46,6 +50,7 @@ class SettingsRepository(private val context: Context) {
             playbackSpeed = prefs[Keys.PLAYBACK_SPEED] ?: 1.0f,
             fontSizeSp = prefs[Keys.FONT_SIZE_SP] ?: 20f,
             lineHeightSp = prefs[Keys.LINE_HEIGHT_SP] ?: 28f,
+            selectedVoiceId = prefs[Keys.SELECTED_VOICE_ID] ?: "preset-system-female",
         )
     }
 
@@ -69,5 +74,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setLineHeightSp(value: Float) {
         context.settingsDataStore.edit { it[Keys.LINE_HEIGHT_SP] = value.coerceIn(18f, 48f) }
+    }
+
+    /** 旧版离线音色统一切回系统「原女声」。 */
+    suspend fun migrateLegacyDefaultVoice() {
+        context.settingsDataStore.edit { prefs ->
+            if (prefs[Keys.SELECTED_VOICE_ID] != "preset-system-female") {
+                prefs[Keys.SELECTED_VOICE_ID] = "preset-system-female"
+            }
+        }
     }
 }

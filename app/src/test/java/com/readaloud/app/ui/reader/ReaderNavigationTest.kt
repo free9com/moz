@@ -5,7 +5,9 @@ import com.readaloud.app.data.db.PositionEntity
 import com.readaloud.app.playback.PlaybackStatus
 import com.readaloud.app.playback.PlaybackUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReaderNavigationTest {
@@ -184,5 +186,49 @@ class ReaderNavigationTest {
             currentParagraphSeq = 6,
         )
         assertNull(ReaderNavigation.activePlaybackTarget(paused, bookId = "book"))
+    }
+
+    @Test
+    fun `resume follows paused playback only when bookmarks still point at it`() {
+        val paused = PlaybackUiState(
+            status = PlaybackStatus.PAUSED,
+            bookId = "book",
+            chapterId = "chapter-5",
+            chapterSeq = 5,
+            currentParagraphSeq = 20,
+        )
+        assertEquals(
+            ReaderNavigation.PlaybackTarget(5, 20),
+            ReaderNavigation.resumePlaybackTarget(paused, "book", 5, 20),
+        )
+        // 用户暂停后已改读别处：存档不再等于暂停落点，不拽回。
+        assertNull(ReaderNavigation.resumePlaybackTarget(paused, "book", 3, 10))
+    }
+
+    @Test
+    fun `restore prefers live playback target over saved progress`() {
+        val live = ReaderNavigation.PlaybackTarget(chapterSeq = 3, paragraphSeq = 12)
+        assertEquals(12, ReaderNavigation.restoreParagraphSeq(live, savedParagraphSeq = 4, paragraphCount = 20))
+        assertEquals(4, ReaderNavigation.restoreParagraphSeq(null, savedParagraphSeq = 4, paragraphCount = 20))
+        assertEquals(0, ReaderNavigation.restoreParagraphSeq(null, savedParagraphSeq = null, paragraphCount = 20))
+        assertEquals(19, ReaderNavigation.restoreParagraphSeq(null, savedParagraphSeq = -1, paragraphCount = 20))
+    }
+
+    @Test
+    fun `chapter end spacer is excluded from visible paragraphs`() {
+        val visible = listOf(
+            ReaderNavigation.VisibleItem(index = 8, offset = 0, size = 200),
+            ReaderNavigation.VisibleItem(index = 9, offset = 200, size = 200),
+            ReaderNavigation.VisibleItem(index = 10, offset = 400, size = 2000),
+        )
+        val body = ReaderNavigation.bodyVisibleItems(visible, paragraphCount = 10)
+        assertEquals(listOf(visible[0], visible[1]), body)
+        assertFalse(ReaderNavigation.isClipped(body.lastOrNull(), viewportEndOffset = 400))
+        assertTrue(
+            ReaderNavigation.isClipped(
+                ReaderNavigation.VisibleItem(4, offset = 100, size = 350),
+                viewportEndOffset = 400,
+            ),
+        )
     }
 }

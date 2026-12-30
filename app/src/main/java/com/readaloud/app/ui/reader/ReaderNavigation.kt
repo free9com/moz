@@ -91,4 +91,49 @@ object ReaderNavigation {
     fun resolveParagraphSeq(paragraphSeq: Int, paragraphCount: Int): Int =
         if (paragraphSeq < 0) (paragraphCount - 1).coerceAtLeast(0)
         else paragraphSeq.coerceIn(0, (paragraphCount - 1).coerceAtLeast(0))
+
+    /**
+     * 亮屏/回到前台时可跟随的落点：正在朗读直接跟随；暂停态只有在存档仍停在
+     * 暂停段落时才跟随（息屏期间自动暂停、播放已推进到别处），
+     * 否则用户暂停后改去读别的章节，不会被 ON_RESUME 拽回旧朗读处。
+     */
+    fun resumePlaybackTarget(
+        state: PlaybackUiState,
+        bookId: String,
+        savedChapterSeq: Int?,
+        savedParagraphSeq: Int?,
+    ): PlaybackTarget? {
+        activePlaybackTarget(state, bookId)?.let { return it }
+        if (state.status != PlaybackStatus.PAUSED || state.bookId != bookId) return null
+        if (state.chapterSeq < 0 || state.currentParagraphSeq < 0) return null
+        return if (savedChapterSeq == state.chapterSeq &&
+            savedParagraphSeq == state.currentParagraphSeq
+        ) {
+            PlaybackTarget(state.chapterSeq, state.currentParagraphSeq)
+        } else {
+            null
+        }
+    }
+
+    /** 进入章节的落点：优先跟随正在朗读的落点，否则用存档的本章进度。 */
+    fun restoreParagraphSeq(
+        live: PlaybackTarget?,
+        savedParagraphSeq: Int?,
+        paragraphCount: Int,
+    ): Int = resolveParagraphSeq(live?.paragraphSeq ?: savedParagraphSeq ?: 0, paragraphCount)
+
+    /** 可见项的最小信息；抽成纯数据便于翻页逻辑单测。 */
+    data class VisibleItem(val index: Int, val offset: Int, val size: Int)
+
+    /**
+     * 剔除章末留白占位项，只保留正文段落。
+     * 占位项的下标为 [paragraphCount]，它为的是让本章最后一段也能对齐到页首，
+     * 不参与翻页目标与「是否显示完整」的判断。
+     */
+    fun bodyVisibleItems(items: List<VisibleItem>, paragraphCount: Int): List<VisibleItem> =
+        items.filter { it.index in 0 until paragraphCount }
+
+    /** 段落底部超出可视区底部即文字没显示全。 */
+    fun isClipped(item: VisibleItem?, viewportEndOffset: Int): Boolean =
+        item != null && item.offset + item.size > viewportEndOffset
 }

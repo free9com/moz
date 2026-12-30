@@ -23,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.readaloud.app.data.db.VoiceEntity
 import com.readaloud.app.playback.PlaybackStatus
 import com.readaloud.app.playback.PlaybackUiState
 
@@ -31,8 +30,6 @@ import com.readaloud.app.playback.PlaybackUiState
 @Composable
 fun ListenPanel(vm: ListenViewModel) {
     val state by vm.playerState.collectAsStateWithLifecycle()
-    val voices by vm.voices.collectAsStateWithLifecycle()
-    val currentVoiceId by vm.currentVoiceId.collectAsStateWithLifecycle()
 
     Surface(shadowElevation = 10.dp) {
         Row(
@@ -42,7 +39,7 @@ fun ListenPanel(vm: ListenViewModel) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                VoiceSelector(voices, currentVoiceId, vm::cycleVoice)
+                Text("原女声", style = MaterialTheme.typography.labelLarge)
             }
             // 中间三个播放按钮保持原来的顺序与大小，两侧等宽让它们始终居中。
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -67,18 +64,6 @@ fun ListenPanel(vm: ListenViewModel) {
                 SpeedSelector(state.speed, vm::setSpeed)
             }
         }
-    }
-}
-
-@Composable
-private fun VoiceSelector(
-    voices: List<VoiceEntity>,
-    currentVoiceId: String,
-    onVoice: () -> Unit,
-) {
-    val name = voices.firstOrNull { it.id == currentVoiceId }?.name ?: "音色"
-    TextButton(onClick = onVoice, enabled = voices.isNotEmpty()) {
-        Text(name)
     }
 }
 

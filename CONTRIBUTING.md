@@ -22,20 +22,10 @@ git checkout -b feature/your-topic
 
 1. `./gradlew :app:testDebugUnitTest` 全过（当前 9 个测试类、45 个用例）。
 2. 修改 `app/src/main/java/com/readaloud/app/text/` 下文本管线时，同步运行 `tools/verify/README.md` 的 golden 比对，确认与 `rebuild/on-device-tts/assets/text_pipeline.py` 仍逐行一致。
-3. 不提交 `local.properties`、`app/libs/*.aar`、`*.onnx`、`*.tar.bz2`、`.tooling/`、`app/build/` 或本机截图。
+3. 不提交 `local.properties`、`.tooling/`、`app/build/` 或本机截图。
 4. Kotlin 代码遵循 `kotlin.code.style=official`；新增公共行为请补单元测试。
 5. PR 描述写清动机、影响范围与验证方式；涉及引擎/模型/许可的改动请同步更新 `docs/adr/` 与 `README.md`。
 
-## 可选端侧引擎
-
-默认构建使用系统 TTS，`src/sherpa/java` 与对应设备测试不参与编译。需要验证端侧合成时：
-
-```bash
-./gradlew assembleDebug -PenableSherpa=true
-```
-
-并自行准备 `app/libs/sherpa-onnx.aar` 与模型文件（均不入库）。
-
 ## 许可证
 
-本项目代码采用 MIT License，详见根目录 `LICENSE`。第三方依赖、可选引擎与模型的许可例外见 `NOTICE`；涉及模型或引擎许可的改动必须同步更新 `NOTICE` 与 `docs/adr/0006-on-device-tts-native-app.md`。
+本项目代码采用 MIT License，详见根目录 `LICENSE`。第三方依赖许可例外见 `NOTICE`。

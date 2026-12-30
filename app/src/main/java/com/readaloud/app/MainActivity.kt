@@ -24,6 +24,8 @@ class MainActivity : ComponentActivity() {
 
     private val container: AppContainer get() = (application as ReadAloudApplication).container
     private val openedBookId = MutableStateFlow<String?>(null)
+    /** 点击朗读通知时递增，让导航直接回到正在朗读的章节与段落。 */
+    private val openPlaybackTick = MutableStateFlow(0)
 
     private val requestNotifications = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -33,6 +35,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleOpenIntent(intent)
+        handlePlaybackIntent(intent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
@@ -41,7 +44,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             ReadAloudTheme {
-                AppNavHost(container, openedBookId)
+                AppNavHost(container, openedBookId, openPlaybackTick)
             }
         }
     }
@@ -49,6 +52,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleOpenIntent(intent)
+        handlePlaybackIntent(intent)
+    }
+
+    private fun handlePlaybackIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_PLAYBACK, false) == true) {
+            openPlaybackTick.value++
+        }
     }
 
     private fun handleOpenIntent(intent: Intent?) {
@@ -75,5 +85,9 @@ class MainActivity : ComponentActivity() {
                 ).show()
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_PLAYBACK = "open_playback"
     }
 }

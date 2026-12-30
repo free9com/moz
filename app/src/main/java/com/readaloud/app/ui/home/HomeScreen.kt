@@ -24,8 +24,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,10 +44,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -58,8 +58,6 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.readaloud.app.AppContainer
 import com.readaloud.app.data.db.BookEntity
-import com.readaloud.app.tts.ModelCatalog
-import com.readaloud.app.tts.ModelPack
 import com.readaloud.app.util.UriUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -79,27 +77,11 @@ fun HomeScreen(
     val message by vm.message.collectAsStateWithLifecycle()
     val deleteState by vm.deleteConfirmation.collectAsStateWithLifecycle()
     val bookmarks by vm.bookmarks.collectAsStateWithLifecycle()
+    val nowPlaying by vm.nowPlaying.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    var showModels by remember { mutableStateOf(false) }
-    var modelStatus by remember { mutableStateOf("") }
-
-    fun downloadModel(pack: ModelPack) {
-        scope.launch {
-            modelStatus = "正在下载 ${pack.displayName}…"
-            container.modelManager.downloadPack(pack).collect { state ->
-                modelStatus = when {
-                    state.error != null -> "失败：${state.error}"
-                    state.done -> "完成：${pack.displayName} 已就绪"
-                    state.totalBytes > 0L ->
-                        "${pack.displayName}：${state.downloadedBytes * 100 / state.totalBytes}%"
-                    else -> "${pack.displayName}：${state.downloadedBytes / 1024 / 1024} MB"
-                }
-            }
-        }
-    }
 
     val openDocument = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -134,14 +116,7 @@ fun HomeScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("我的书架") },
-                actions = {
-                    IconButton(onClick = { showModels = true }) {
-                        Icon(Icons.Filled.Download, contentDescription = "端侧模型")
-                    }
-                },
-            )
+            TopAppBar(title = { Text("我的书架") })
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
@@ -168,6 +143,17 @@ fun HomeScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    nowPlaying?.let { playing ->
+                        item(key = "now-playing") {
+                            NowPlayingCard(
+                                item = playing,
+                                onOpen = {
+                                    openAt(playing.bookId, playing.chapterSeq, playing.paragraphSeq)
+                                },
+                                onToggle = vm::togglePlayback,
+                            )
+                        }
+                    }
                     if (bookmarks.isNotEmpty()) {
                         item { SectionTitle("我的书签") }
                         items(bookmarks, key = { "mark-${it.id}" }) { bookmark ->
@@ -217,33 +203,6 @@ fun HomeScreen(
         )
     }
 
-    if (showModels) {
-        AlertDialog(
-            onDismissRequest = { showModels = false },
-            title = { Text("端侧模型") },
-            text = {
-                Column {
-                    Text(
-                        "下载并解压到应用私有目录；仅以 -PenableSherpa=true 构建时用于端侧合成。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    ModelCatalog.all.forEach { pack ->
-                        TextButton(onClick = { downloadModel(pack) }) {
-                            Text("下载 ${pack.displayName}（${pack.sizeLabel}）")
-                        }
-                    }
-                    if (modelStatus.isNotBlank()) {
-                        Text(modelStatus, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showModels = false }) { Text("关闭") }
-            },
-        )
-    }
 }
 
 @Composable
@@ -352,6 +311,55 @@ private fun JumpCard(
             IconButton(onClick = onRemove) {
                 Icon(Icons.Filled.DeleteOutline, contentDescription = "移除")
             }
+        }
+    }
+}
+
+/** 息屏外也在书架顶部显示正在朗读的段落，点卡片跳回该处继续看。 */
+@Composable
+private fun NowPlayingCard(
+    item: NowPlayingUi,
+    onOpen: () -> Unit,
+    onToggle: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpen)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.Headset,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (item.playing) "正在朗读 · ${item.chapterTitle}"
+                    else "已暂停 · ${item.chapterTitle}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onToggle) {
+                    Icon(
+                        if (item.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (item.playing) "暂停" else "播放",
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = item.text,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

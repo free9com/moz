@@ -7,11 +7,6 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// sherpa-onnx 原生引擎为可选源码集：默认不编译，避免缺少 AAR 时构建失败。
-// 打开：把 sherpa-onnx.aar 放到 app/libs/，用 -PenableSherpa=true 构建。
-val enableSherpa: Boolean = (project.findProperty("enableSherpa") as String?)
-    ?.toBoolean() ?: false
-
 android {
     namespace = "com.readaloud.app"
     compileSdk = 34
@@ -20,8 +15,8 @@ android {
         applicationId = "com.readaloud.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 3
+        versionName = "1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -47,25 +42,6 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
-    }
-
-    sourceSets {
-        getByName("main") {
-            if (enableSherpa) {
-                java.srcDir("src/sherpa/java")
-            }
-        }
-        // sherpa 设备测试依赖可选引擎与模型，默认构建时不参与编译。
-        if (enableSherpa) {
-            getByName("androidTest") {
-                java.srcDir("src/sherpaAndroidTest/java")
-            }
-        }
-    }
-
-    // 内嵌模型归档已经是 bz2 压缩格式，跳过 aapt 二次压缩以避免大文件 OOM。
-    androidResources {
-        noCompress += "bz2"
     }
 
     packaging {
@@ -113,12 +89,6 @@ dependencies {
     implementation(libs.androidx.documentfile)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.gson)
-    implementation(libs.commons.compress)
-
-    if (enableSherpa) {
-        // 把 sherpa-onnx.aar 放到 app/libs/ 后此依赖生效
-        implementation(files("libs/sherpa-onnx.aar"))
-    }
 
     testImplementation(libs.junit)
     testImplementation(libs.gson)

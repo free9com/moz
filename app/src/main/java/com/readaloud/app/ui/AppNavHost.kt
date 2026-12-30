@@ -21,14 +21,39 @@ import kotlinx.coroutines.withContext
 fun AppNavHost(
     container: AppContainer,
     openedBookId: StateFlow<String?>,
+    openPlaybackTick: StateFlow<Int>,
 ) {
     val navController = rememberNavController()
     val incomingBookId by openedBookId.collectAsStateWithLifecycle()
+    val playbackTick by openPlaybackTick.collectAsStateWithLifecycle()
 
     LaunchedEffect(incomingBookId) {
         val bookId = incomingBookId ?: return@LaunchedEffect
         val chapterSeq = withContext(Dispatchers.IO) {
             container.positionRepository.get(container.readerId, bookId)?.chapterSeq ?: 0
+        }
+        navController.navigate("reader/$bookId/$chapterSeq") {
+            launchSingleTop = true
+        }
+    }
+
+    // 点通知回到应用时，直接落在播放器当前章节/段落，并同步存档，
+    // 避免阅读页的恢复落点与息屏听书落点不一致（TXT 与 EPUB 同路径）。
+    LaunchedEffect(playbackTick) {
+        if (playbackTick == 0) return@LaunchedEffect
+        val state = container.player.state.value
+        val bookId = state.bookId ?: return@LaunchedEffect
+        val chapterSeq = state.chapterSeq
+        if (chapterSeq < 0) return@LaunchedEffect
+        val paragraphSeq = state.currentParagraphSeq.coerceAtLeast(0)
+        withContext(Dispatchers.IO) {
+            container.positionRepository.save(container.readerId, bookId, chapterSeq, paragraphSeq)
+            container.chapterProgressRepository.save(
+                container.readerId,
+                bookId,
+                chapterSeq,
+                paragraphSeq,
+            )
         }
         navController.navigate("reader/$bookId/$chapterSeq") {
             launchSingleTop = true

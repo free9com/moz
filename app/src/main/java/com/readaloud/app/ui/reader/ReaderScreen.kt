@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -377,14 +378,6 @@ fun ReaderScreen(
         -1
     }
 
-    LaunchedEffect(playingSeq) {
-        if (playingSeq < 0 || paragraphs.isEmpty()) return@LaunchedEffect
-        val target = playingSeq.coerceIn(0, paragraphs.lastIndex)
-        if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
-            listState.animateScrollToItem(target)
-        }
-    }
-
     // 关屏朗读时 collectAsStateWithLifecycle 会停更；亮屏后直接从 StateFlow 取最新落点，
     // 确保显示的是当前正在朗读的页面，而不是进页时恢复的旧位置。
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -400,10 +393,31 @@ fun ReaderScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+
+    // 亮屏朗读时实时跟随：同章滚动到正在读的段落，跨章切到朗读章节，
+    // 保证不熄屏也能一直看到正在朗读的文字（TXT / EPUB 共用同一逻辑）。
+    LaunchedEffect(playbackTarget) {
+        val target = playbackTarget ?: return@LaunchedEffect
+        if (target.chapterSeq != currentChapterSeq) {
+            vm.savePositionAt(target.chapterSeq, target.paragraphSeq)
+            currentOnSelectChapter(target.chapterSeq)
+        } else if (paragraphs.isNotEmpty()) {
+            val seq = target.paragraphSeq.coerceIn(0, paragraphs.lastIndex)
+            if (listState.layoutInfo.visibleItemsInfo.none { it.index == seq }) {
+                listState.animateScrollToItem(seq)
+            }
+        }
+    }
+
     LaunchedEffect(resumeTick) {
         if (resumeTick == 0) return@LaunchedEffect
-        val target = ReaderNavigation.activePlaybackTarget(listenVm.playerState.value, bookId)
-            ?: return@LaunchedEffect
+        val saved = container.positionRepository.get(container.readerId, bookId)
+        val target = ReaderNavigation.resumePlaybackTarget(
+            state = listenVm.playerState.value,
+            bookId = bookId,
+            savedChapterSeq = saved?.chapterSeq,
+            savedParagraphSeq = saved?.paragraphSeq,
+        ) ?: return@LaunchedEffect
         if (target.chapterSeq != currentChapterSeq) {
             vm.savePositionAt(target.chapterSeq, target.paragraphSeq)
             currentOnSelectChapter(target.chapterSeq)
@@ -444,36 +458,44 @@ fun ReaderScreen(
         if (seq >= 0) listenVm.startAt(seq, offset) else listenVm.ensureStarted()
     }
 
-    var restoredChapter by remember { mutableStateOf(-1) }
+    var restoredChapter by remember { mutableIntStateOf(-1) }
     LaunchedEffect(chapterSeq, paragraphs.size) {
         if (paragraphs.isEmpty() || restoredChapter == chapterSeq) return@LaunchedEffect
         // 若本章正在朗读，先落在正在读的段落，而不是旧存档点。
         val live = ReaderNavigation.activePlaybackTarget(listenVm.playerState.value, bookId)
             ?.takeIf { it.chapterSeq == chapterSeq }
-            ?.paragraphSeq
-        val saved = live ?: vm.initialParagraphSeq()
-        listState.scrollToItem(ReaderNavigation.resolveParagraphSeq(saved, paragraphs.size))
+        val target = ReaderNavigation.restoreParagraphSeq(
+            live = live,
+            savedParagraphSeq = if (live == null) vm.initialParagraphSeq() else null,
+            paragraphCount = paragraphs.size,
+        )
+        listState.scrollToItem(target)
         restoredChapter = chapterSeq
     }
 
-    // 阅读过程中持续记录落点：退出、切章、切到听书都能从这里续上。
-    LaunchedEffect(chapterSeq, paragraphs.size) {
+    // 恢复完成前禁止回写滚动落点：进入章节时 firstVisibleItemIndex 还是 0，
+    // 提前回写会把已保存位置（含息屏听书的落点）覆盖成章首。
+    LaunchedEffect(chapterSeq, paragraphs.size, restoredChapter) {
+        if (restoredChapter != chapterSeq || paragraphs.isEmpty()) return@LaunchedEffect
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .collect { index ->
-                val seq = index.coerceIn(0, (paragraphs.size - 1).coerceAtLeast(0))
+                val seq = index.coerceIn(0, paragraphs.lastIndex)
                 vm.savePosition(seq)
             }
     }
 
     fun movePage(previous: Boolean) {
         val layoutInfo = listState.layoutInfo
-        val visibleItems = layoutInfo.visibleItemsInfo
+        val visibleItems = ReaderNavigation.bodyVisibleItems(
+            layoutInfo.visibleItemsInfo.map {
+                ReaderNavigation.VisibleItem(it.index, it.offset, it.size)
+            },
+            paragraphs.size,
+        )
         val lastVisible = visibleItems.lastOrNull()
         // 段尾超过可视区底部即「文字没显示全」，翻页后要先把它完整显示出来。
-        val lastClipped = lastVisible?.let {
-            it.offset + it.size > layoutInfo.viewportEndOffset
-        } ?: false
+        val lastClipped = ReaderNavigation.isClipped(lastVisible, layoutInfo.viewportEndOffset)
         val target = if (previous) {
             ReaderNavigation.previousPage(
                 visibleFirstIndex = visibleItems.firstOrNull()?.index ?: 0,
@@ -637,12 +659,15 @@ fun ReaderScreen(
             }
         },
     ) { padding ->
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .readerPageTap { offset, height -> handlePageTap(offset.y, height) }
         ) {
+            // 章末留白至少占一屏：这样最后几段也能被滚动对齐到页首，
+            // 章节末尾只显示本章剩余正文 + 空白，不会把上一页内容再带出来。
+            val chapterEndSpace = maxHeight
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -679,6 +704,11 @@ fun ReaderScreen(
                             .padding(horizontal = 5.dp, vertical = 4.dp),
                     )
                     Spacer(Modifier.height(6.dp))
+                }
+                if (paragraphs.isNotEmpty()) {
+                    item(key = "chapter-end-space") {
+                        Spacer(Modifier.fillMaxWidth().height(chapterEndSpace))
+                    }
                 }
             }
         }

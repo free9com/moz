@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.readaloud.app.AppContainer
 import com.readaloud.app.data.db.ChapterMeta
 import com.readaloud.app.data.db.ParagraphEntity
-import com.readaloud.app.data.db.VoiceEntity
 import com.readaloud.app.data.repo.VoiceRepository
 import com.readaloud.app.playback.PlaybackStatus
 import com.readaloud.app.playback.PlaybackUiState
@@ -50,12 +49,6 @@ class ListenViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val _voices = MutableStateFlow<List<VoiceEntity>>(emptyList())
-    val voices: StateFlow<List<VoiceEntity>> = _voices.asStateFlow()
-
-    private val _currentVoiceId = MutableStateFlow(VoiceRepository.DEFAULT_VOICE_ID)
-    val currentVoiceId: StateFlow<String> = _currentVoiceId.asStateFlow()
-
     private var resumeSeq = if (startSeq >= 0) startSeq else 0
     private var started = false
 
@@ -63,10 +56,6 @@ class ListenViewModel(
         viewModelScope.launch {
             val chapter = repo.chapter(bookId, chapterSeq) ?: return@launch
             _chapter.value = chapter
-            _voices.value = container.voiceRepository.getAll()
-            if (_voices.value.none { it.id == _currentVoiceId.value }) {
-                _currentVoiceId.value = VoiceRepository.PRESET_VOICES.first().id
-            }
 
             if (startSeq < 0) {
                 val progress = container.chapterProgressRepository.get(container.readerId, bookId, chapterSeq)
@@ -104,9 +93,14 @@ class ListenViewModel(
         ) return
 
         viewModelScope.launch {
-            val voiceId = _currentVoiceId.value
-            val prefetchAhead = container.settingsRepository.current().prefetchAhead.coerceAtLeast(3)
-            container.player.start(bookId, chapter, voiceId, resumeSeq, prefetchAhead)
+            val settings = container.settingsRepository.current()
+            container.player.start(
+                bookId,
+                chapter,
+                VoiceRepository.DEFAULT_VOICE_ID,
+                resumeSeq,
+                settings.prefetchAhead.coerceAtLeast(3),
+            )
         }
     }
 
@@ -118,14 +112,13 @@ class ListenViewModel(
             // 不能用 _chapter.value：它跟随播放器的章节，暂停在旧章、用户翻到新章阅读后
             // 长按朗读时会拿「旧章 + 新章的段落下标」起播，表现为仍从原处朗读。
             val chapter = repo.chapter(bookId, chapterSeq) ?: _chapter.value ?: return@launch
-            val voiceId = _currentVoiceId.value
-            val prefetchAhead = container.settingsRepository.current().prefetchAhead.coerceAtLeast(3)
+            val settings = container.settingsRepository.current()
             container.player.start(
                 bookId,
                 chapter,
-                voiceId,
+                VoiceRepository.DEFAULT_VOICE_ID,
                 seq.coerceAtLeast(0),
-                prefetchAhead,
+                settings.prefetchAhead.coerceAtLeast(3),
                 charOffset.coerceAtLeast(0),
             )
         }
@@ -154,13 +147,4 @@ class ListenViewModel(
     fun previous() = container.player.previous()
 
     fun setSpeed(speed: Float) = container.player.setSpeed(speed)
-
-    /** 循环切换预置音色；切换后由播放器从当前段落重新合成。 */
-    fun cycleVoice() {
-        if (_voices.value.isEmpty()) return
-        val index = _voices.value.indexOfFirst { it.id == _currentVoiceId.value }
-        val next = _voices.value[(index + 1).mod(_voices.value.size)]
-        _currentVoiceId.value = next.id
-        container.player.setVoice(next.id)
-    }
 }

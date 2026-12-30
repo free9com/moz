@@ -162,7 +162,7 @@ data class VoiceEntity(
     /** reference_clone 模式的参考文本，必须与参考音频逐字一致 */
     val referenceText: String?,
     val preset: Boolean,
-    /** ModelCatalog 中的模型目录名；空值表示旧版默认模型。 */
+    /** 音色对应的模型标识；系统声音为 "system-zh-CN"。 */
     val modelId: String = "",
     /** fixed_speaker 模型的说话人编号；单说话人模型用 0。 */
     val speakerId: Int = 0,
